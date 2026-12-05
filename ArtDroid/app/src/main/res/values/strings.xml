@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ArtDroid Launcher</string>
+    <string name="developer_name">ArtProject · AlfaDesk Team</string>
+    <string name="notification_service_label">ArtDroid Notification Bridge</string>
+    <string name="start_menu_search_hint">Type here to search apps, files, and web…</string>
+    <string name="taskbar_search_hint">Search</string>
+    <string name="desktop_default_user">ArtDroid User</string>
+    <string name="start_pinned">Pinned</string>
+    <string name="start_recommended">Recommended &amp; Recent</string>
+    <string name="start_all_apps">All Apps</string>
+    <string name="start_back">Back</string>
+    <string name="quick_settings_title">Quick Settings</string>
+    <string name="notifications_title">Notification Center</string>
+    <string name="notifications_clear">Clear all</string>
+    <string name="notifications_enable_access">Enable Android Notification Access</string>
+    <string name="set_default_launcher">Set as Default Launcher</string>
+    <string name="power_menu_title">Power &amp; Session</string>
+    <string name="browser_home_url">https://www.google.com</string>
+    <string name="ok">OK</string>
+    <string name="cancel">Cancel</string>
+    <string name="save">Save</string>
+    <string name="delete">Delete</string>
+    <string name="rename">Rename</string>
+    <string name="open">Open</string>
+</resources>
