@@ -8,6 +8,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import com.alfadesk.artdroid.model.DesktopItem;
 import com.alfadesk.artdroid.service.ArtNotificationListenerService;
 import com.alfadesk.artdroid.utils.ConfigManager;
+import com.alfadesk.artdroid.utils.LocaleHelper;
 import com.alfadesk.artdroid.utils.ThemeHelper;
 
 import java.util.ArrayList;
@@ -18,6 +19,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         ConfigManager cfg = new ConfigManager(this);
+        LocaleHelper.applyLanguage(cfg);
         ThemeHelper.applyNightMode(cfg);
         super.onCreate(savedInstanceState);
 
@@ -60,7 +62,10 @@ public class MainActivity extends AppCompatActivity {
         toolsFolder.children.add(DesktopItem.createBuiltin("Video Player", "video", 0, 0, 0));
         defaults.add(toolsFolder);
 
+        defaults.add(DesktopItem.createBuiltin("Web Apps", "webapp_manager", 2, 2, 0));
+        defaults.add(DesktopItem.createBuiltin("System Info", "system_info", 2, 3, 0));
         defaults.add(DesktopItem.createSystemWidget(4, 0, 0));
+        defaults.add(DesktopItem.createToolsWidget(4, 2, 0));
 
         cfg.saveDesktopItems(defaults);
         cfg.setInitialized(true);

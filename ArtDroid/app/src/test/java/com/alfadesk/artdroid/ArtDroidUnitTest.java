@@ -3,11 +3,14 @@ package com.alfadesk.artdroid;
 import com.alfadesk.artdroid.apps.CalculatorView;
 import com.alfadesk.artdroid.model.AppEntry;
 import com.alfadesk.artdroid.model.DesktopItem;
+import com.alfadesk.artdroid.model.WebAppEntry;
+import com.alfadesk.artdroid.utils.DisplayProfileHelper;
 
 import org.json.JSONObject;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class ArtDroidUnitTest {
@@ -36,6 +39,40 @@ public class ArtDroidUnitTest {
         assertEquals(2, restored.children.size());
         assertEquals("Notes", restored.children.get(0).title);
         assertEquals("https://www.google.com", restored.children.get(1).url);
+    }
+
+    @Test
+    public void widgetDesktopItemsPreserveNoteTextAndType() throws Exception {
+        DesktopItem note = DesktopItem.createNoteWidget("Meeting 14:00", 3, 1, 2);
+        DesktopItem tools = DesktopItem.createToolsWidget(4, 2, 2);
+
+        DesktopItem restoredNote = DesktopItem.fromJson(note.toJson());
+        DesktopItem restoredTools = DesktopItem.fromJson(tools.toJson());
+
+        assertEquals(DesktopItem.TYPE_WIDGET_NOTE, restoredNote.type);
+        assertEquals("Meeting 14:00", restoredNote.noteText);
+        assertEquals(2, restoredNote.workspaceIndex);
+        assertEquals(DesktopItem.TYPE_WIDGET_TOOLS, restoredTools.type);
+    }
+
+    @Test
+    public void webAppEntryRoundTripsJson() throws Exception {
+        WebAppEntry entry = new WebAppEntry("GitHub", "https://github.com", true, false);
+        WebAppEntry restored = WebAppEntry.fromJson(entry.toJson());
+
+        assertEquals("GitHub", restored.name);
+        assertEquals("https://github.com", restored.url);
+        assertTrue(restored.desktopMode);
+        assertFalse(restored.openFloating);
+    }
+
+    @Test
+    public void displayProfilesExposeExpectedKeys() {
+        assertEquals("auto", DisplayProfileHelper.PROFILE_AUTO);
+        assertEquals("phone_compact", DisplayProfileHelper.PROFILE_PHONE_COMPACT);
+        assertEquals("phone_standard", DisplayProfileHelper.PROFILE_PHONE_STANDARD);
+        assertEquals("tablet_hd", DisplayProfileHelper.PROFILE_TABLET_HD);
+        assertEquals("desktop_pc", DisplayProfileHelper.PROFILE_DESKTOP_PC);
     }
 
     @Test

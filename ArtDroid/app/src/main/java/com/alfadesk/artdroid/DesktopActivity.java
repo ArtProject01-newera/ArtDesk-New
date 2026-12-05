@@ -37,14 +37,18 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.alfadesk.artdroid.apps.BuiltInAppFactory;
+import com.alfadesk.artdroid.apps.FloatingWebAppView;
 import com.alfadesk.artdroid.model.AppEntry;
 import com.alfadesk.artdroid.model.DesktopItem;
 import com.alfadesk.artdroid.model.NotificationEntry;
+import com.alfadesk.artdroid.model.WebAppEntry;
 import com.alfadesk.artdroid.model.WindowInfo;
 import com.alfadesk.artdroid.service.ArtNotificationListenerService;
 import com.alfadesk.artdroid.utils.ClipboardHelper;
 import com.alfadesk.artdroid.utils.ConfigManager;
+import com.alfadesk.artdroid.utils.DisplayProfileHelper;
 import com.alfadesk.artdroid.utils.IconCache;
+import com.alfadesk.artdroid.utils.LocaleHelper;
 import com.alfadesk.artdroid.utils.SystemTrayHelper;
 import com.alfadesk.artdroid.utils.ThemeHelper;
 
@@ -152,6 +156,7 @@ public class DesktopActivity extends AppCompatActivity implements
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         config = new ConfigManager(this);
+        LocaleHelper.applyLanguage(config);
         ThemeHelper.applyNightMode(config);
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_desktop);
@@ -186,6 +191,10 @@ public class DesktopActivity extends AppCompatActivity implements
                         renderWorkspaceBar();
                         toggleOverlay(workspaceBar);
                     }
+                    @Override public void onOpenWindowSwitcher() {
+                        closeAllOverlaysExcept(null);
+                        showInteractiveWindowSwitcher();
+                    }
                     @Override public void onToggleQuickSettings() {
                         refreshQuickSettingsPanel();
                         toggleOverlay(quickSettingsPanel);
@@ -219,12 +228,14 @@ public class DesktopActivity extends AppCompatActivity implements
                         openFilePathInBuiltInOrExternal(filePath);
                     }
                     @Override public void onSearchWeb(String query) {
-                        Intent browser = new Intent(DesktopActivity.this, BrowserActivity.class);
-                        browser.putExtra("url", "https://www.google.com/search?q=" + Uri.encode(query));
-                        startActivity(browser);
+                        openWebAppFloating("Search: " + query, "https://www.google.com/search?q=" + Uri.encode(query), true);
                     }
                     @Override public void onCloseStartMenu() { startMenuPanel.setVisibility(View.GONE); }
                     @Override public void onRestartLauncher() { recreate(); }
+                    @Override public void onAppCustomizationChanged() {
+                        taskbarManager.refreshTaskbarApps();
+                        renderDesktopItems();
+                    }
                 });
 
         setupDesktopInteractions();
@@ -260,7 +271,12 @@ public class DesktopActivity extends AppCompatActivity implements
         super.onResume();
         ThemeHelper.applyWallpaper(this, ivWallpaper, config);
         taskbarManager.applyAlignment();
+        taskbarManager.updateWorkspaceIndicator();
+        taskbarManager.refreshTaskbarApps();
         taskbarManager.startUpdates();
+        startMenuManager.refresh();
+        desktopItems.clear();
+        desktopItems.addAll(config.loadDesktopItems());
         renderDesktopItems();
         widgetHandler.post(widgetTicker);
         ArtNotificationListenerService.addListener(this);
@@ -307,15 +323,17 @@ public class DesktopActivity extends AppCompatActivity implements
         safTreeLauncher.launch(intent);
     }
 
+    public void openWebAppFloating(String title, String url, boolean desktopMode) {
+        String safeTitle = (title == null || title.trim().isEmpty()) ? "Web App" : title.trim();
+        String safeUrl = (url == null || url.trim().isEmpty()) ? "https://www.google.com" : url.trim();
+        View webContent = FloatingWebAppView.create(this, safeUrl, desktopMode);
+        windowManager.openWindow("webapp:" + safeUrl, safeTitle, R.drawable.ic_webapp, webContent);
+        config.incrementLaunchCount("webapp:" + safeUrl);
+    }
+
     public void launchBuiltInApp(String key, String initialFilePath) {
         if ("settings".equals(key)) {
             startActivity(new Intent(this, SettingsActivity.class));
-            return;
-        }
-        if ("browser".equals(key)) {
-            Intent intent = new Intent(this, BrowserActivity.class);
-            if (initialFilePath != null) intent.putExtra("url", initialFilePath);
-            startActivity(intent);
             return;
         }
         View content = BuiltInAppFactory.createView(this, key, initialFilePath,
@@ -331,6 +349,21 @@ public class DesktopActivity extends AppCompatActivity implements
                     @Override
                     public void applyWallpaperChanged() {
                         ThemeHelper.applyWallpaper(DesktopActivity.this, ivWallpaper, config);
+                    }
+                    @Override
+                    public void openWebAppFloating(String title, String url, boolean desktopMode) {
+                        DesktopActivity.this.openWebAppFloating(title, url, desktopMode);
+                    }
+                    @Override
+                    public void addWebAppToDesktop(WebAppEntry entry) {
+                        if (entry == null) return;
+                        int ws = config.getActiveWorkspace();
+                        int[] cell = findNextFreeCell(ws);
+                        DesktopItem item = DesktopItem.createWeb(entry.name, entry.url, cell[0], cell[1], ws);
+                        item.openFloating = entry.openFloating;
+                        desktopItems.add(item);
+                        config.saveDesktopItems(desktopItems);
+                        renderDesktopItems();
                     }
                 });
         String title = BuiltInAppFactory.getTitleForKey(key);
@@ -393,21 +426,39 @@ public class DesktopActivity extends AppCompatActivity implements
                 showDesktopContextMenu(v);
                 return true;
             }
+            if (event.getAction() == MotionEvent.ACTION_SCROLL && windowManager.getActiveWindow() == null) {
+                float vScroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL);
+                int c = config.getWorkspaceCount();
+                if (c > 1 && Math.abs(vScroll) > 0.1f) {
+                    int next = vScroll < 0
+                            ? (config.getActiveWorkspace() + 1) % c
+                            : (config.getActiveWorkspace() - 1 + c) % c;
+                    config.setActiveWorkspace(next);
+                    taskbarManager.updateWorkspaceIndicator();
+                    renderDesktopItems();
+                    return true;
+                }
+            }
             return false;
         });
     }
 
     private void showDesktopContextMenu(View anchor) {
         PopupMenu menu = new PopupMenu(this, anchor);
-        menu.getMenu().add(0, 1, 0, "New Folder");
-        menu.getMenu().add(0, 2, 1, "New Text Document");
-        menu.getMenu().add(0, 3, 2, "Add System Monitor Widget");
-        menu.getMenu().add(0, 4, 3, "Paste Shortcut");
-        menu.getMenu().add(0, 5, 4, "Refresh Desktop");
-        menu.getMenu().add(0, 6, 5, "Personalize Wallpaper & Icons");
-        menu.getMenu().add(0, 7, 6, "Display Settings");
+        menu.getMenu().add(0, 1, 0, R.string.menu_new_folder);
+        menu.getMenu().add(0, 2, 1, R.string.menu_new_text_doc);
+        menu.getMenu().add(0, 3, 2, R.string.menu_new_webapp);
+        menu.getMenu().add(0, 4, 3, R.string.menu_add_widget_system);
+        menu.getMenu().add(0, 5, 4, R.string.menu_add_widget_note);
+        menu.getMenu().add(0, 6, 5, R.string.menu_add_widget_tools);
+        menu.getMenu().add(0, 7, 6, R.string.menu_paste_shortcut);
+        menu.getMenu().add(0, 8, 7, R.string.menu_refresh_desktop);
+        menu.getMenu().add(0, 9, 8, R.string.menu_personalize);
+        menu.getMenu().add(0, 10, 9, R.string.menu_system_info);
+        menu.getMenu().add(0, 11, 10, R.string.menu_display_settings);
         menu.setOnMenuItemClickListener(item -> {
             int ws = config.getActiveWorkspace();
+            int[] free = findNextFreeCell(ws);
             switch (item.getItemId()) {
                 case 1:
                     promptCreateFolder(ws);
@@ -416,28 +467,80 @@ public class DesktopActivity extends AppCompatActivity implements
                     launchBuiltInApp("text_editor", null);
                     break;
                 case 3:
-                    int[] free = findNextFreeCell(ws);
+                    promptCreateWebAppShortcut(ws);
+                    break;
+                case 4:
                     desktopItems.add(DesktopItem.createSystemWidget(free[0], free[1], ws));
                     config.saveDesktopItems(desktopItems);
                     renderDesktopItems();
                     break;
-                case 4:
+                case 5:
+                    desktopItems.add(DesktopItem.createNoteWidget("Tap to write a quick note…", free[0], free[1], ws));
+                    config.saveDesktopItems(desktopItems);
+                    renderDesktopItems();
+                    break;
+                case 6:
+                    desktopItems.add(DesktopItem.createToolsWidget(free[0], free[1], ws));
+                    config.saveDesktopItems(desktopItems);
+                    renderDesktopItems();
+                    break;
+                case 7:
                     pasteCopiedDesktopShortcut();
                     break;
-                case 5:
+                case 8:
                     renderDesktopItems();
                     appManager.loadInstalledAppsAsync(a -> startMenuManager.refresh());
                     break;
-                case 6:
+                case 9:
                     startActivity(new Intent(this, SettingsActivity.class));
                     break;
-                case 7:
+                case 10:
+                    launchBuiltInApp("system_info", null);
+                    break;
+                case 11:
                     SystemTrayHelper.openAndroidSettings(this, Settings.ACTION_DISPLAY_SETTINGS);
                     break;
             }
             return true;
         });
         menu.show();
+    }
+
+    private void promptCreateWebAppShortcut(int workspace) {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(40, 20, 40, 8);
+        EditText etName = new EditText(this);
+        etName.setHint("Web App Name (e.g. Wikipedia)");
+        EditText etUrl = new EditText(this);
+        etUrl.setHint("URL (e.g. https://wikipedia.org)");
+        form.addView(etName);
+        form.addView(etUrl);
+
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.menu_new_webapp)
+                .setView(form)
+                .setPositiveButton(R.string.save, (d, w) -> {
+                    String name = etName.getText().toString().trim();
+                    String url = etUrl.getText().toString().trim();
+                    if (url.isEmpty()) return;
+                    if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                        url = "https://" + url;
+                    }
+                    if (name.isEmpty()) name = url;
+                    int[] cell = findNextFreeCell(workspace);
+                    DesktopItem item = DesktopItem.createWeb(name, url, cell[0], cell[1], workspace);
+                    item.openFloating = true;
+                    desktopItems.add(item);
+                    config.saveDesktopItems(desktopItems);
+
+                    List<WebAppEntry> webApps = config.getWebApps();
+                    webApps.add(new WebAppEntry(name, url, true, true));
+                    config.saveWebApps(webApps);
+                    renderDesktopItems();
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .show();
     }
 
     private void promptCreateFolder(int workspace) {
@@ -512,25 +615,36 @@ public class DesktopActivity extends AppCompatActivity implements
     private void renderDesktopItems() {
         desktopGridLayer.removeAllViews();
         int ws = config.getActiveWorkspace();
-        int cellW = getResources().getDimensionPixelSize(R.dimen.desktop_cell_width);
-        int cellH = getResources().getDimensionPixelSize(R.dimen.desktop_cell_height);
-        int iconPx = ThemeHelper.getDesktopIconSizePx(this, config);
+        int cellW = DisplayProfileHelper.getScaledCellWidthPx(this, config);
+        int cellH = DisplayProfileHelper.getScaledCellHeightPx(this, config);
+        int iconPx = DisplayProfileHelper.getScaledIconSizePx(this, config);
+        float labelSp = DisplayProfileHelper.getScaledLabelSp(this, config);
 
         for (DesktopItem item : desktopItems) {
             if (item.workspaceIndex != ws) continue;
             if (DesktopItem.TYPE_WIDGET_SYSTEM.equals(item.type)) {
                 View widgetView = LayoutInflater.from(this).inflate(R.layout.item_widget_system, desktopGridLayer, false);
-                FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                lp.leftMargin = item.gridCol * cellW;
-                lp.topMargin = item.gridRow * cellH;
-                widgetView.setLayoutParams(lp);
-                bindDraggableGridItem(widgetView, item, cellW, cellH);
-                widgetView.setOnLongClickListener(v -> {
-                    showShortcutContextMenu(v, item);
-                    return true;
-                });
+                placeWidgetOnGrid(widgetView, item, cellW, cellH);
                 desktopGridLayer.addView(widgetView);
+                continue;
+            }
+            if (DesktopItem.TYPE_WIDGET_NOTE.equals(item.type)) {
+                View noteView = LayoutInflater.from(this).inflate(R.layout.item_widget_note, desktopGridLayer, false);
+                TextView tvNote = noteView.findViewById(R.id.tvStickyNoteContent);
+                tvNote.setText(item.noteText != null && !item.noteText.isEmpty() ? item.noteText : "Tap to edit note…");
+                placeWidgetOnGrid(noteView, item, cellW, cellH);
+                noteView.setOnClickListener(v -> promptEditStickyNote(item, tvNote));
+                desktopGridLayer.addView(noteView);
+                continue;
+            }
+            if (DesktopItem.TYPE_WIDGET_TOOLS.equals(item.type)) {
+                View toolsView = LayoutInflater.from(this).inflate(R.layout.item_widget_tools, desktopGridLayer, false);
+                toolsView.findViewById(R.id.btnWidgetFiles).setOnClickListener(v -> launchBuiltInApp("file_manager", null));
+                toolsView.findViewById(R.id.btnWidgetWebApps).setOnClickListener(v -> launchBuiltInApp("webapp_manager", null));
+                toolsView.findViewById(R.id.btnWidgetSysInfo).setOnClickListener(v -> launchBuiltInApp("system_info", null));
+                toolsView.findViewById(R.id.btnWidgetSettings).setOnClickListener(v -> launchBuiltInApp("settings", null));
+                placeWidgetOnGrid(toolsView, item, cellW, cellH);
+                desktopGridLayer.addView(toolsView);
                 continue;
             }
 
@@ -545,6 +659,7 @@ public class DesktopActivity extends AppCompatActivity implements
             iv.setLayoutParams(ivLp);
 
             tvLabel.setText(item.title);
+            tvLabel.setTextSize(labelSp);
             bindDesktopItemIcon(iv, tvBadge, item);
 
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(cellW, cellH);
@@ -578,6 +693,43 @@ public class DesktopActivity extends AppCompatActivity implements
         refreshSystemWidgets();
     }
 
+    private void placeWidgetOnGrid(View widgetView, DesktopItem item, int cellW, int cellH) {
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = item.gridCol * cellW;
+        lp.topMargin = item.gridRow * cellH;
+        widgetView.setLayoutParams(lp);
+        bindDraggableGridItem(widgetView, item, cellW, cellH);
+        widgetView.setOnLongClickListener(v -> {
+            showShortcutContextMenu(v, item);
+            return true;
+        });
+        widgetView.setOnGenericMotionListener((v, event) -> {
+            if (event.getAction() == MotionEvent.ACTION_BUTTON_PRESS
+                    && event.getButtonState() == MotionEvent.BUTTON_SECONDARY) {
+                showShortcutContextMenu(v, item);
+                return true;
+            }
+            return false;
+        });
+    }
+
+    private void promptEditStickyNote(DesktopItem item, TextView tvTarget) {
+        EditText input = new EditText(this);
+        input.setMinLines(4);
+        input.setText(item.noteText != null ? item.noteText : "");
+        new AlertDialog.Builder(this)
+                .setTitle("Sticky Note Widget")
+                .setView(input)
+                .setPositiveButton(R.string.save, (d, w) -> {
+                    item.noteText = input.getText().toString();
+                    tvTarget.setText(item.noteText.isEmpty() ? "Tap to edit note…" : item.noteText);
+                    config.saveDesktopItems(desktopItems);
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .show();
+    }
+
     private void bindDesktopItemIcon(ImageView iv, TextView tvBadge, DesktopItem item) {
         tvBadge.setVisibility(View.GONE);
         if (item.customIconUri != null && !item.customIconUri.isEmpty()) {
@@ -590,7 +742,7 @@ public class DesktopActivity extends AppCompatActivity implements
         if (DesktopItem.TYPE_FOLDER.equals(item.type)) {
             iv.setImageResource(R.drawable.ic_folder);
         } else if (DesktopItem.TYPE_WEB.equals(item.type)) {
-            iv.setImageResource(R.drawable.ic_browser);
+            iv.setImageResource(R.drawable.ic_webapp);
         } else if (DesktopItem.TYPE_BUILTIN.equals(item.type)) {
             iv.setImageResource(appManager.getBuiltinIconRes(item.builtinKey));
         } else {
@@ -653,9 +805,13 @@ public class DesktopActivity extends AppCompatActivity implements
         } else if (DesktopItem.TYPE_APP.equals(item.type)) {
             appManager.launchExternalApp(item.packageName, item.activityName);
         } else if (DesktopItem.TYPE_WEB.equals(item.type)) {
-            Intent browser = new Intent(this, BrowserActivity.class);
-            browser.putExtra("url", item.url);
-            startActivity(browser);
+            if (item.openFloating) {
+                openWebAppFloating(item.title, item.url, true);
+            } else {
+                Intent browser = new Intent(this, BrowserActivity.class);
+                browser.putExtra("url", item.url);
+                startActivity(browser);
+            }
         } else if (DesktopItem.TYPE_FOLDER.equals(item.type)) {
             openFolderDialog(item);
         }
@@ -709,14 +865,20 @@ public class DesktopActivity extends AppCompatActivity implements
 
     private void showShortcutContextMenu(View anchor, DesktopItem item) {
         PopupMenu menu = new PopupMenu(this, anchor);
-        menu.getMenu().add(0, 1, 0, "Open");
-        menu.getMenu().add(0, 2, 1, "Rename");
-        menu.getMenu().add(0, 3, 2, "Copy Shortcut (Ctrl+C)");
-        menu.getMenu().add(0, 4, 3, "Change Icon");
-        menu.getMenu().add(0, 5, 4, "Delete Shortcut");
+        menu.getMenu().add(0, 1, 0, R.string.open);
+        if (DesktopItem.TYPE_WEB.equals(item.type)) {
+            menu.getMenu().add(0, 8, 1, "Open in Full Browser");
+        }
+        menu.getMenu().add(0, 2, 2, R.string.rename);
+        menu.getMenu().add(0, 3, 3, "Copy Shortcut (Ctrl+C)");
+        menu.getMenu().add(0, 4, 4, "Change Icon");
+        if (item.customIconUri != null && !item.customIconUri.isEmpty()) {
+            menu.getMenu().add(0, 9, 5, "Reset Default Icon");
+        }
+        menu.getMenu().add(0, 5, 6, "Delete Shortcut");
         if (DesktopItem.TYPE_APP.equals(item.type)) {
-            menu.getMenu().add(0, 6, 5, "App Info");
-            menu.getMenu().add(0, 7, 6, "Uninstall App");
+            menu.getMenu().add(0, 6, 7, "App Info");
+            menu.getMenu().add(0, 7, 8, "Uninstall App");
         }
         menu.setOnMenuItemClickListener(mi -> {
             switch (mi.getItemId()) {
@@ -745,6 +907,16 @@ public class DesktopActivity extends AppCompatActivity implements
                     break;
                 case 7:
                     appManager.uninstallApp(item.packageName);
+                    break;
+                case 8:
+                    Intent browser = new Intent(this, BrowserActivity.class);
+                    browser.putExtra("url", item.url);
+                    startActivity(browser);
+                    break;
+                case 9:
+                    item.customIconUri = "";
+                    config.saveDesktopItems(desktopItems);
+                    renderDesktopItems();
                     break;
             }
             return true;
@@ -888,7 +1060,7 @@ public class DesktopActivity extends AppCompatActivity implements
         for (int i = 0; i < count; i++) {
             final int idx = i;
             Button btn = new Button(this);
-            btn.setText("Desktop " + (i + 1));
+            btn.setText(config.getWorkspaceName(i));
             btn.setAllCaps(false);
             btn.setTextSize(12f);
             btn.setBackgroundResource(i == active ? R.drawable.bg_button_primary : R.drawable.bg_button_subtle);
@@ -900,7 +1072,12 @@ public class DesktopActivity extends AppCompatActivity implements
             btn.setOnClickListener(v -> {
                 config.setActiveWorkspace(idx);
                 workspaceBar.setVisibility(View.GONE);
+                taskbarManager.updateWorkspaceIndicator();
                 renderDesktopItems();
+            });
+            btn.setOnLongClickListener(v -> {
+                showWorkspaceOptionsDialog(idx, count);
+                return true;
             });
             workspaceBar.addView(btn);
         }
@@ -909,13 +1086,116 @@ public class DesktopActivity extends AppCompatActivity implements
         addBtn.setAllCaps(false);
         addBtn.setTextSize(12f);
         addBtn.setBackgroundResource(R.drawable.bg_button_subtle);
+        addBtn.setTextColor(getResources().getColor(R.color.art_text_primary));
         addBtn.setOnClickListener(v -> {
             config.setWorkspaceCount(count + 1);
             config.setActiveWorkspace(count);
+            taskbarManager.updateWorkspaceIndicator();
             renderWorkspaceBar();
             renderDesktopItems();
         });
         workspaceBar.addView(addBtn);
+    }
+
+    private void showWorkspaceOptionsDialog(int idx, int count) {
+        String[] actions = count > 1
+                ? new String[]{"Rename Workspace", "Delete Workspace"}
+                : new String[]{"Rename Workspace"};
+        new AlertDialog.Builder(this)
+                .setTitle(config.getWorkspaceName(idx))
+                .setItems(actions, (d, which) -> {
+                    if (which == 0) {
+                        EditText input = new EditText(this);
+                        input.setText(config.getWorkspaceName(idx));
+                        new AlertDialog.Builder(this)
+                                .setTitle("Rename Workspace")
+                                .setView(input)
+                                .setPositiveButton(R.string.save, (d2, w2) -> {
+                                    config.setWorkspaceName(idx, input.getText().toString().trim());
+                                    renderWorkspaceBar();
+                                })
+                                .setNegativeButton(R.string.cancel, null)
+                                .show();
+                    } else if (which == 1 && count > 1) {
+                        for (DesktopItem item : desktopItems) {
+                            if (item.workspaceIndex == idx) item.workspaceIndex = 0;
+                            else if (item.workspaceIndex > idx) item.workspaceIndex--;
+                        }
+                        config.saveDesktopItems(desktopItems);
+                        config.setWorkspaceCount(count - 1);
+                        config.setActiveWorkspace(Math.max(0, Math.min(config.getActiveWorkspace(), count - 2)));
+                        taskbarManager.updateWorkspaceIndicator();
+                        renderWorkspaceBar();
+                        renderDesktopItems();
+                    }
+                })
+                .show();
+    }
+
+    private void showInteractiveWindowSwitcher() {
+        List<WindowInfo> wins = windowManager.getWindows();
+        if (wins.isEmpty()) {
+            Toast.makeText(this, R.string.no_open_windows, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(28, 16, 28, 8);
+
+        AlertDialog[] dialogRef = new AlertDialog[1];
+        for (WindowInfo w : wins) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setPadding(12, 12, 12, 12);
+
+            TextView tv = new TextView(this);
+            String state = w.isMinimized ? " [Minimized]" : (w == windowManager.getActiveWindow() ? " [Active]" : "");
+            tv.setText(w.title + state);
+            tv.setTextSize(13f);
+            tv.setTextColor(getResources().getColor(R.color.art_text_primary));
+            LinearLayout.LayoutParams tvLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            tv.setLayoutParams(tvLp);
+            tv.setOnClickListener(v -> {
+                windowManager.focusWindow(w);
+                if (dialogRef[0] != null) dialogRef[0].dismiss();
+            });
+            row.addView(tv);
+
+            Button btnLeft = new Button(this);
+            btnLeft.setText("L");
+            btnLeft.setAllCaps(false);
+            btnLeft.setOnClickListener(v -> {
+                windowManager.snapLeft(w);
+                if (dialogRef[0] != null) dialogRef[0].dismiss();
+            });
+            row.addView(btnLeft);
+
+            Button btnRight = new Button(this);
+            btnRight.setText("R");
+            btnRight.setAllCaps(false);
+            btnRight.setOnClickListener(v -> {
+                windowManager.snapRight(w);
+                if (dialogRef[0] != null) dialogRef[0].dismiss();
+            });
+            row.addView(btnRight);
+
+            Button btnClose = new Button(this);
+            btnClose.setText("X");
+            btnClose.setAllCaps(false);
+            btnClose.setOnClickListener(v -> {
+                windowManager.closeWindow(w);
+                if (dialogRef[0] != null) dialogRef[0].dismiss();
+            });
+            row.addView(btnClose);
+
+            list.addView(row);
+        }
+
+        dialogRef[0] = new AlertDialog.Builder(this)
+                .setTitle(R.string.window_switcher_title)
+                .setView(list)
+                .setNegativeButton(R.string.cancel, null)
+                .show();
     }
 
     private void toggleOverlay(View target) {
@@ -957,9 +1237,28 @@ public class DesktopActivity extends AppCompatActivity implements
                     return true;
                 }
             }
+            if (code == KeyEvent.KEYCODE_F5) {
+                renderDesktopItems();
+                appManager.loadInstalledAppsAsync(a -> startMenuManager.refresh());
+                return true;
+            }
             if (event.isAltPressed() && code == KeyEvent.KEYCODE_TAB) {
                 cycleAltTabSwitcher();
                 return true;
+            }
+            if (event.isCtrlPressed() && code == KeyEvent.KEYCODE_W) {
+                WindowInfo active = windowManager.getActiveWindow();
+                if (active != null) {
+                    windowManager.closeWindow(active);
+                    return true;
+                }
+            }
+            if (event.isCtrlPressed() && code == KeyEvent.KEYCODE_M) {
+                WindowInfo active = windowManager.getActiveWindow();
+                if (active != null) {
+                    windowManager.minimizeWindow(active);
+                    return true;
+                }
             }
             if (event.isCtrlPressed() && code == KeyEvent.KEYCODE_C) {
                 if (selectedDesktopItem != null) {
@@ -983,6 +1282,7 @@ public class DesktopActivity extends AppCompatActivity implements
             if (event.isCtrlPressed() && code == KeyEvent.KEYCODE_DPAD_RIGHT) {
                 int next = (config.getActiveWorkspace() + 1) % config.getWorkspaceCount();
                 config.setActiveWorkspace(next);
+                taskbarManager.updateWorkspaceIndicator();
                 renderDesktopItems();
                 return true;
             }
@@ -990,6 +1290,7 @@ public class DesktopActivity extends AppCompatActivity implements
                 int c = config.getWorkspaceCount();
                 int prev = (config.getActiveWorkspace() - 1 + c) % c;
                 config.setActiveWorkspace(prev);
+                taskbarManager.updateWorkspaceIndicator();
                 renderDesktopItems();
                 return true;
             }
@@ -1015,7 +1316,7 @@ public class DesktopActivity extends AppCompatActivity implements
     private void cycleAltTabSwitcher() {
         List<WindowInfo> wins = windowManager.getWindows();
         if (wins.isEmpty()) {
-            Toast.makeText(this, "No open windows", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, R.string.no_open_windows, Toast.LENGTH_SHORT).show();
             return;
         }
         altTabIndex = (altTabIndex + 1) % wins.size();

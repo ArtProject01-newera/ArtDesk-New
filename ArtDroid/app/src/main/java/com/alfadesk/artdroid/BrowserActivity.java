@@ -30,6 +30,7 @@ import androidx.appcompat.app.AppCompatActivity;
 
 import com.alfadesk.artdroid.model.DesktopItem;
 import com.alfadesk.artdroid.utils.ConfigManager;
+import com.alfadesk.artdroid.utils.LocaleHelper;
 import com.alfadesk.artdroid.utils.ThemeHelper;
 
 import org.json.JSONArray;
@@ -63,6 +64,7 @@ public class BrowserActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         config = new ConfigManager(this);
+        LocaleHelper.applyLanguage(config);
         ThemeHelper.applyNightMode(config);
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_browser);

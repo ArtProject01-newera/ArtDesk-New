@@ -42,6 +42,7 @@ public class StartMenuManager {
         void onSearchWeb(String query);
         void onCloseStartMenu();
         void onRestartLauncher();
+        void onAppCustomizationChanged();
     }
 
     private final Context context;
@@ -216,14 +217,16 @@ public class StartMenuManager {
 
     private void showAppContextMenu(View anchor, AppEntry app) {
         PopupMenu menu = new PopupMenu(context, anchor);
-        menu.getMenu().add(0, 1, 0, "Open");
+        menu.getMenu().add(0, 1, 0, R.string.open);
         menu.getMenu().add(0, 2, 1, "Add to Desktop");
         boolean pinned = config.getPinnedApps().contains(app.getUniqueKey());
         menu.getMenu().add(0, 3, 2, pinned ? "Unpin from Start & Taskbar" : "Pin to Start & Taskbar");
         menu.getMenu().add(0, 4, 3, "Change Shortcut Icon");
+        menu.getMenu().add(0, 7, 4, "Rename Shortcut");
+        menu.getMenu().add(0, 8, 5, "Reset Icon & Name");
         if (!app.isBuiltin) {
-            menu.getMenu().add(0, 5, 4, "Application Info");
-            menu.getMenu().add(0, 6, 5, "Uninstall");
+            menu.getMenu().add(0, 5, 6, "Application Info");
+            menu.getMenu().add(0, 6, 7, "Uninstall");
         }
         menu.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
@@ -248,10 +251,37 @@ public class StartMenuManager {
                 case 6:
                     appManager.uninstallApp(app.packageName);
                     break;
+                case 7:
+                    promptRenameApp(app);
+                    break;
+                case 8:
+                    config.setCustomIconUri(app.getUniqueKey(), "");
+                    config.setCustomAppLabel(app.getUniqueKey(), "");
+                    refresh();
+                    callback.onAppCustomizationChanged();
+                    Toast.makeText(context, "Shortcut restored to default", Toast.LENGTH_SHORT).show();
+                    break;
             }
             return true;
         });
         menu.show();
+    }
+
+    private void promptRenameApp(AppEntry app) {
+        EditText input = new EditText(context);
+        input.setText(app.label);
+        new AlertDialog.Builder(context)
+                .setTitle("Rename Shortcut")
+                .setView(input)
+                .setPositiveButton(R.string.save, (d, w) -> {
+                    String name = input.getText().toString().trim();
+                    config.setCustomAppLabel(app.getUniqueKey(), name);
+                    app.label = name.isEmpty() ? app.label : name;
+                    refresh();
+                    callback.onAppCustomizationChanged();
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .show();
     }
 
     private class AppGridAdapter extends RecyclerView.Adapter<AppGridAdapter.VH> {

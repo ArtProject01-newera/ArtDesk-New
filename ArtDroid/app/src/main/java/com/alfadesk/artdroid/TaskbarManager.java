@@ -33,6 +33,7 @@ public class TaskbarManager {
         void onToggleStartMenu();
         void onOpenSearch();
         void onToggleWorkspaces();
+        void onOpenWindowSwitcher();
         void onToggleQuickSettings();
         void onToggleNotifications();
         void onLaunchAppKey(String uniqueKey);
@@ -52,6 +53,7 @@ public class TaskbarManager {
     private final TextView tvClock;
     private final TextView tvDate;
     private final TextView tvNotifBadge;
+    private final TextView tvWorkspaceIndicator;
 
     private final Handler clockHandler = new Handler(Looper.getMainLooper());
     private final Runnable clockRunnable = new Runnable() {
@@ -78,10 +80,12 @@ public class TaskbarManager {
         this.tvClock = taskbarRoot.findViewById(R.id.tvTrayClock);
         this.tvDate = taskbarRoot.findViewById(R.id.tvTrayDate);
         this.tvNotifBadge = taskbarRoot.findViewById(R.id.tvNotificationBadge);
+        this.tvWorkspaceIndicator = taskbarRoot.findViewById(R.id.tvWorkspaceIndicator);
 
         ImageButton btnStart = taskbarRoot.findViewById(R.id.btnStart);
         View btnSearch = taskbarRoot.findViewById(R.id.btnTaskbarSearch);
         ImageButton btnWorkspaces = taskbarRoot.findViewById(R.id.btnWorkspaces);
+        ImageButton btnWindowSwitcher = taskbarRoot.findViewById(R.id.btnWindowSwitcher);
         ImageButton btnClipboard = taskbarRoot.findViewById(R.id.btnTrayClipboard);
         View btnQuickSettings = taskbarRoot.findViewById(R.id.btnQuickSettings);
         View btnNotifications = taskbarRoot.findViewById(R.id.btnNotificationCenter);
@@ -89,13 +93,26 @@ public class TaskbarManager {
         btnStart.setOnClickListener(v -> callback.onToggleStartMenu());
         btnSearch.setOnClickListener(v -> callback.onOpenSearch());
         btnWorkspaces.setOnClickListener(v -> callback.onToggleWorkspaces());
+        if (tvWorkspaceIndicator != null) {
+            tvWorkspaceIndicator.setOnClickListener(v -> callback.onToggleWorkspaces());
+        }
+        if (btnWindowSwitcher != null) {
+            btnWindowSwitcher.setOnClickListener(v -> callback.onOpenWindowSwitcher());
+        }
         btnQuickSettings.setOnClickListener(v -> callback.onToggleQuickSettings());
         btnNotifications.setOnClickListener(v -> callback.onToggleNotifications());
         btnClipboard.setOnClickListener(v -> showClipboardHistoryDialog());
 
         applyAlignment();
+        updateWorkspaceIndicator();
         refreshTaskbarApps();
         updateSystemTray();
+    }
+
+    public void updateWorkspaceIndicator() {
+        if (tvWorkspaceIndicator != null) {
+            tvWorkspaceIndicator.setText("D" + (config.getActiveWorkspace() + 1));
+        }
     }
 
     public void startUpdates() {
@@ -200,21 +217,37 @@ public class TaskbarManager {
     private void showTaskbarAppMenu(View anchor, String appKey, WindowInfo runningWindow) {
         PopupMenu menu = new PopupMenu(context, anchor);
         AppEntry app = appManager.findByKey(appKey);
-        String label = app != null ? app.label : "App";
-        menu.getMenu().add(0, 1, 0, "Open " + label);
-        boolean isPinned = config.getPinnedApps().contains(appKey);
-        menu.getMenu().add(0, 2, 1, isPinned ? "Unpin from Taskbar" : "Pin to Taskbar");
+        String label = runningWindow != null ? runningWindow.title : (app != null ? app.label : "App");
+        if (runningWindow == null) {
+            menu.getMenu().add(0, 1, 0, "Open " + label);
+        } else {
+            menu.getMenu().add(0, 1, 0, runningWindow.isMinimized ? "Restore " + label : "Minimize " + label);
+            menu.getMenu().add(0, 4, 1, "Snap Left");
+            menu.getMenu().add(0, 5, 2, "Snap Right");
+        }
+        if (appKey != null && !appKey.startsWith("webapp:")) {
+            boolean isPinned = config.getPinnedApps().contains(appKey);
+            menu.getMenu().add(0, 2, 3, isPinned ? "Unpin from Taskbar" : "Pin to Taskbar");
+        }
         if (runningWindow != null) {
-            menu.getMenu().add(0, 3, 2, "Close Window");
+            menu.getMenu().add(0, 3, 4, "Close Window");
         }
         menu.setOnMenuItemClickListener(item -> {
             if (item.getItemId() == 1) {
-                callback.onLaunchAppKey(appKey);
+                if (runningWindow != null) {
+                    windowManager.toggleOrFocusByKey(appKey);
+                } else {
+                    callback.onLaunchAppKey(appKey);
+                }
             } else if (item.getItemId() == 2) {
                 config.togglePinnedApp(appKey);
                 refreshTaskbarApps();
             } else if (item.getItemId() == 3 && runningWindow != null) {
                 windowManager.closeWindow(runningWindow);
+            } else if (item.getItemId() == 4 && runningWindow != null) {
+                windowManager.snapLeft(runningWindow);
+            } else if (item.getItemId() == 5 && runningWindow != null) {
+                windowManager.snapRight(runningWindow);
             }
             return true;
         });
